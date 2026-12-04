@@ -1,0 +1,15 @@
+# Local credentials and generated state never belong in submissions.
+.env
+.env.*
+!.env.example
+node_modules/
+.local/
+receipts/
+*.pem
+*.key
+*.pfx
+*.p12
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+demo-relay/

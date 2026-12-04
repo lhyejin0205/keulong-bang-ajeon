@@ -1,6 +1,7 @@
 // 학생 구현 영역. 제공 서버·제공 UI·인증 설정은 수정하지 않습니다.
-export function createStudentView() {
-  let eventsData = null;
+export function createStudentView({ api, onChange = () => {} } = {}) {
+  let pc = { status: 'idle', samples: [], error: null };
+  let pcExpiry = null;
   let eventFilters = { kind: 'all', appId: 'all', access: 'all' };
   let selectedEventId = null;
 
@@ -27,6 +28,81 @@ export function createStudentView() {
     connected: '연결됨(connected)', demo: '예제 자료(demo)', disconnected: '연결 없음(disconnected)', unknown: '확인 불가(unknown)',
   }[value] ?? '확인 불가(unknown)');
   const valueText = (value) => value == null || value === '' ? '확인 불가' : String(value);
+
+  const finite = (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
+  const gb = (v) => `${(v / 1024 ** 3).toFixed(1)} GB`;
+  const clock = (at) => new Date(at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' });
+  const metric = (sample, key) => {
+    const m = sample?.metrics?.[key];
+    if (m?.state !== 'ok') return null;
+    if (key === 'cpu') return finite(m.usagePercent) && m.usagePercent <= 100 ? m.usagePercent : null;
+    if (key === 'memory') return finite(m.usedBytes) && finite(m.totalBytes) && m.totalBytes > 0 && m.usedBytes <= m.totalBytes ? m.usedBytes / m.totalBytes * 100 : null;
+    if (key === 'disk') return finite(m.freeBytes) && finite(m.totalBytes) && m.totalBytes > 0 && m.freeBytes <= m.totalBytes ? m.freeBytes / m.totalBytes * 100 : null;
+    return null;
+  };
+  const pcFresh = () => pc.status === 'ok' && Math.abs(Date.now() - Date.parse(pc.samples.at(-1)?.measuredAt)) <= 60000;
+  const pcAdvice = () => {
+    if (!pcFresh()) return [];
+    const s = pc.samples.at(-1), result = [];
+    if (metric(s, 'cpu') >= 85) result.push('CPU 사용률 85% 이상: 작업 관리자에서 사용 중인 앱을 확인하세요. 짧은 표본만으로 지속 부하를 판단하지 않습니다.');
+    if (metric(s, 'memory') >= 85) result.push('메모리 사용률 85% 이상: 작업을 저장하고 사용 중인 앱을 확인하세요.');
+    const disk = metric(s, 'disk');
+    if (disk !== null && disk < 10) result.push('디스크 여유 10% 미만: 파일을 백업하고 정리할 대상을 직접 확인하세요.');
+    const firewall = s.metrics?.firewall;
+    if (firewall?.state === 'ok' && firewall.profiles?.some((p) => p.enabled === false)) result.push('꺼진 방화벽 프로필이 있습니다. 사용 환경을 확인하고 담당자에게 문의하세요. 이 앱은 설정을 바꾸지 않습니다.');
+    return result;
+  };
+  const pcPanel = () => {
+    const root = section('내 PC 실측 비교');
+    root.className = 'vulnerabilities-result';
+    root.append(text('h3', '내 PC 실측 비교'), text('p', '기존 PC 조회 기능을 이용한 학생 작성 비교 화면입니다. 최근 두 번의 수동 조회만 이 화면의 메모리에 보관하며 외부로 전송하지 않습니다.'));
+    const button = text('button', pc.status === 'loading' ? 'PC 실측 조회 중…' : 'PC 실측 비교 조회');
+    button.type = 'button'; button.className = 'btn'; button.disabled = pc.status === 'loading';
+    button.addEventListener('click', async () => {
+      if (pc.status === 'loading') return;
+      clearTimeout(pcExpiry);
+      pc = { ...pc, status: 'loading', error: null }; onChange();
+      try {
+        const response = await api?.get('/api/pc/status');
+        const s = response?.ok ? response.data : null;
+        const at = typeof s?.measuredAt === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(s.measuredAt) ? Date.parse(s.measuredAt) : NaN;
+        if (s?.schema !== 'aleph.on.pc-status.v1' || s.source !== 'local-pc' || !Number.isFinite(at) || Math.abs(Date.now() - at) > 60000) throw Error('현재 PC의 실측 결과를 확인할 수 없습니다. 앱 실행 상태와 PC 시간을 확인한 뒤 다시 조회하세요.');
+        pc = { status: 'ok', samples: [...pc.samples, s].slice(-2), error: null };
+        // Expire the display without collecting another sample or changing PC settings.
+        pcExpiry = setTimeout(() => { pc = { ...pc, status: 'stale' }; onChange(); }, Math.max(0, at + 60001 - Date.now()));
+        pcExpiry?.unref?.();
+      } catch {
+        pc = { ...pc, status: 'error', error: '현재 PC의 실측 결과를 확인할 수 없습니다. 앱 실행 상태와 PC 시간을 확인한 뒤 다시 조회하세요.' };
+      }
+      onChange();
+    });
+    root.append(button);
+    const notice = text('p', pc.status === 'idle' ? '미조회 · 버튼을 눌러 실제 값을 확인하세요.' : pc.status === 'loading' ? '조회 중 · 이전 조회는 현재 상태가 아닙니다.' : pc.status === 'error' ? pc.error : pcFresh() ? '실제 PC 조회 · 아래 값은 예시가 아닙니다.' : '마지막 실측이 1분 이상 지났습니다. 현재 상태는 다시 조회하세요.');
+    notice.setAttribute('role', 'status'); root.append(notice);
+    const current = pc.samples.at(-1), previous = pc.samples.at(-2);
+    if (!current) return root;
+    root.append(text('p', `마지막 성공 시각: ${clock(current.measuredAt)} · 한국 시간 · ${pcFresh() ? '1분 이내 실측' : '과거 실측 기록'}`));
+    if (previous) root.append(text('p', `비교 기준 시각: ${clock(previous.measuredAt)} · 한국 시간`));
+    const table = document.createElement('table');
+    table.append(text('caption', '최근 두 번의 실제 조회 비교 (단일 표본이며 장기 추이가 아닙니다)'));
+    const head = document.createElement('tr');
+    for (const title of ['항목', '마지막 실측', '이전 대비']) { const th = text('th', title); th.setAttribute('scope', 'col'); head.append(th); }
+    const thead = document.createElement('thead'); thead.append(head); table.append(thead);
+    const body = document.createElement('tbody');
+    for (const [key, label] of [['cpu', 'CPU 사용률'], ['memory', '메모리 사용량'], ['disk', '디스크 여유 공간']]) {
+      const now = metric(current, key), before = metric(previous, key), m = current.metrics?.[key];
+      const reason = {permission_denied: '읽기 권한 부족', timeout: '조회 시간 초과', unsupported: '지원하지 않는 환경'}[m?.reason] ?? '값이나 단위 확인 불가';
+      const value = now === null ? `확인 불가 · ${reason}` : key === 'cpu' ? `${now.toFixed(1)}%` : key === 'memory' ? `${gb(m.usedBytes)} / ${gb(m.totalBytes)} (${now.toFixed(1)}%)` : `${gb(m.freeBytes)} / ${gb(m.totalBytes)} (${now.toFixed(1)}% 여유)`;
+      const sameCapacity = key === 'cpu' || current.metrics?.[key]?.totalBytes === previous?.metrics?.[key]?.totalBytes;
+      const change = now !== null && before !== null ? Number((now - before).toFixed(1)) : null;
+      const delta = change !== null && sameCapacity ? `${change > 0 ? '+' : ''}${change.toFixed(1)}%p` : '비교 불가 · 같은 단위의 두 실측 필요';
+      const row = document.createElement('tr'), th = text('th', label); th.setAttribute('scope', 'row'); row.append(th, text('td', value), text('td', delta)); body.append(row);
+    }
+    table.append(body); root.append(table);
+    root.append(text('p', '참고 기준: CPU·메모리 사용률 85% 이상, 디스크 여유 10% 미만은 확인할 항목입니다. PC 전체의 안전·침해 여부를 판정하지 않습니다.'));
+    for (const advice of pcAdvice()) root.append(text('p', advice));
+    return root;
+  };
 
   return {
     renderIdentity({ me, devices, sessions } = {}) {
@@ -101,20 +177,23 @@ export function createStudentView() {
       return root;
     },
 
-    renderEvents({ status, data, error } = {}) {
+    renderEvents({ status, data, error, mode } = {}) {
       const root = section('접속 기록·XDR 경보 목록');
       const incoming = status === 'ok' && Array.isArray(data) ? data : null;
-      if (incoming !== eventsData) {
-        eventsData = incoming;
-        eventFilters = { kind: 'all', appId: 'all', access: 'all' };
-        selectedEventId = null;
-      }
+      if (!incoming) selectedEventId = null;
       root.append(text('h2', '접속 기록·XDR 경보'));
+      root.append(text('p', mode === 'demo' ? '예제 기록 · 실제 접속이나 보안 경보가 아닙니다.' : mode === 'connected' ? '연결된 서버의 기록 · Windows 오류 집계와 별도입니다.' : '서버 연결 확인 불가 · 기록이 없거나 안전하다는 뜻이 아닙니다.'));
+      const redraw = (focusName) => {
+        const next = this.renderEvents({ status, data, error, mode });
+        root.replaceWith(next);
+        if (focusName) [...next.querySelectorAll('select, button')]
+          .find((control) => control.getAttribute('aria-label') === focusName || control.textContent === focusName)?.focus();
+      };
       if (status === 'loading') root.append(text('p', '기록을 불러오는 중입니다.'));
       else if (status === 'error') root.append(text('p', error?.code === 'CONTRACT_MISMATCH'
         ? `확인 불가: ${valueText(error?.message)}` : `기록을 불러오지 못했습니다: ${valueText(error?.message)}`));
       else if (status !== 'ok' || !Array.isArray(data)) root.append(text('p', '기록을 확인할 수 없습니다.'));
-      else if (data.length === 0) root.append(text('p', '표시할 기록이 없습니다.'));
+      else if (data.length === 0) root.append(text('p', '표시할 기록이 없습니다. 조회된 범위가 비어 있으며 PC 전체가 안전하다는 판정은 아닙니다.'));
       else {
         const sorted = data.slice().sort((a, b) => (Date.parse(b?.at) || 0) - (Date.parse(a?.at) || 0));
         const unique = (xs) => [...new Set(xs.filter((x) => typeof x === 'string' && x.length))];
@@ -131,16 +210,19 @@ export function createStudentView() {
           options.forEach((v) => { const o = document.createElement('option'); o.value = v; o.textContent = display(v); select.append(o); });
           if (!options.includes(eventFilters[key])) eventFilters[key] = 'all';
           select.value = eventFilters[key];
-          select.addEventListener('change', () => { eventFilters[key] = select.value; this.renderEvents({ status, data, error }); });
+          select.addEventListener('change', () => { eventFilters[key] = select.value; redraw(labelText); });
           label.append(select); return label;
         };
         const filters = document.createElement('div');
         filters.append(selectFilter('기록 종류', 'kind', kinds, kindLabel), selectFilter('업무 앱', 'appId', apps), selectFilter('접속 상태', 'access', accesses, accessLabel));
         root.append(filters);
+        const reset = text('button', '기록 필터 초기화'); reset.type = 'button'; reset.className = 'btn';
+        reset.addEventListener('click', () => { eventFilters = { kind: 'all', appId: 'all', access: 'all' }; selectedEventId = null; redraw('기록 필터 초기화'); });
+        root.append(reset);
         const visible = sorted.filter((e) => (eventFilters.kind === 'all' || e.kind === eventFilters.kind)
           && (eventFilters.appId === 'all' || e.appId === eventFilters.appId)
           && (eventFilters.access === 'all' || e.state?.access === eventFilters.access));
-        root.append(text('p', `표시 건수: ${visible.length}`));
+        const count = text('p', `전체 ${sorted.length}건 중 표시 ${visible.length}건`); count.setAttribute('role', 'status'); root.append(count);
         if (!visible.some((e) => e.id === selectedEventId)) selectedEventId = null;
         if (visible.length === 0) root.append(text('p', '필터 조건에 맞는 기록이 없습니다.'));
         const list = document.createElement('ul');
@@ -149,8 +231,8 @@ export function createStudentView() {
           row.append(text('p', `사건 ID: ${valueText(event.id)}`), text('p', `시각: ${valueText(event.at)}`),
             text('p', `종류: ${kindLabel(event.kind)}`), text('p', `업무 앱: ${event.appId == null || event.appId === '' ? '앱을 확인할 수 없음' : event.appId}`),
             text('p', `요약: ${valueText(event.summary)}`));
-          const button = text('button', `${event.id} 상세`); button.type = 'button'; button.setAttribute('aria-label', `${event.id} 상세`);
-          button.addEventListener('click', () => { selectedEventId = event.id; this.renderEvents({ status, data, error }); });
+          const button = text('button', `${event.id} 상세`); button.type = 'button'; button.className = 'btn'; button.setAttribute('aria-label', `${event.id} 상세`);
+          button.addEventListener('click', () => { selectedEventId = event.id; redraw(`${event.id} 상세`); });
           row.append(button); list.append(row);
         });
         root.append(list);
@@ -178,12 +260,16 @@ export function createStudentView() {
           root.append(detail);
         }
       }
+      if (status === 'error') root.append(text('p', error?.code === 'ENGINE_NOT_CONNECTED'
+        ? '보안 서버 미연결 상태입니다. 실제 기록은 연결 어댑터·서버·개인 인증서가 준비된 환경에서 확인할 수 있습니다. 기본 실행에서는 정상적인 제한입니다.'
+        : '연결 상태를 확인한 뒤 위쪽 「다시 불러오기」를 직접 누르세요. 실패를 기록 0건으로 처리하지 않습니다.'));
       return root;
     },
 
     renderStatus({ devices, sessions, notifications, diagnostics, mode } = {}) {
       const root = section('기기·세션 상태와 도움정보');
       root.append(text('h2', '기기·세션 상태와 알림'), text('p', `연결 모드: ${modeText(mode)}`));
+      root.append(pcPanel());
       const collection = (resource, title, kind) => {
         const group = document.createElement('section'); group.append(text('h3', title));
         if (resource?.status === 'loading') group.append(text('p', `${title}을 불러오는 중입니다.`));
@@ -201,9 +287,36 @@ export function createStudentView() {
       collection(devices, '기기 목록', 'device'); collection(sessions, '세션 목록', 'session');
       root.append(text('p', '세션 조회 범위는 현재 검증된 연결 하나이며, 지난 세션 전체 목록이 아닙니다.'));
       const alerts = document.createElement('section'); alerts.append(text('h3', '알림'));
+      alerts.setAttribute('aria-live', 'polite');
+      alerts.append(text('p', mode === 'demo' ? '예제 알림 · 실제 위험을 확인한 결과가 아닙니다.' : '로컬 PC 실측 주의와 보안 서버 알림을 나눠 표시합니다. 자동 조치는 하지 않습니다.'));
+      alerts.append(text('h4', '로컬 PC 실측 주의'));
+      const advice = pcAdvice();
+      if (!pcFresh()) alerts.append(text('p', '현재 실측 확인 불가 · 위의 「PC 실측 비교 조회」로 확인하세요. 과거 값으로 현재 위험을 판정하지 않습니다.'));
+      else if (advice.length) { const ul = document.createElement('ul'); advice.forEach((a) => ul.append(text('li', `주의 · ${a}`))); alerts.append(ul); }
+      else alerts.append(text('p', '확인된 항목에서 참고 기준을 넘은 주의 항목이 없습니다. 미조회·확인 불가 항목과 PC 전체의 안전 여부는 별개입니다.'));
+      alerts.append(text('h4', '보안 서버 알림'));
       if (!Array.isArray(notifications)) alerts.append(text('p', '알림 정보를 확인할 수 없습니다.'));
-      else if (!notifications.length) alerts.append(text('p', '주의할 알림이 없습니다.'));
-      else { const ul = document.createElement('ul'); notifications.forEach((n) => { const li = document.createElement('li'); li.append(text('p', `자료(resource): ${valueText(n?.resource)}`), text('p', `코드(code): ${valueText(n?.code)}`), text('p', `메시지: ${valueText(n?.message)}`)); ul.append(li); }); alerts.append(ul); }
+      else if (!notifications.length) alerts.append(text('p', mode === 'connected' ? '조회된 범위에 서버 알림이 없습니다. 전체 PC의 안전 판정이 아닙니다.' : '연결된 실제 서버 알림을 확인하지 못했습니다.'));
+      else {
+        const groups = new Map();
+        for (const n of notifications) {
+          const key = n?.code === 'ENGINE_NOT_CONNECTED' ? 'ENGINE_NOT_CONNECTED' : `${n?.resource}:${n?.code}:${n?.message}`;
+          if (!groups.has(key)) groups.set(key, { ...n, resources: [] });
+          groups.get(key).resources.push(valueText(n?.resource));
+        }
+        const ul = document.createElement('ul');
+        for (const n of groups.values()) {
+          const li = document.createElement('li');
+          const connection = n.code === 'ENGINE_NOT_CONNECTED';
+          const warning = ['noncompliant', 'expired', 'revoked', 'xdr'].includes(n.code);
+          const label = connection ? '연결 안내' : warning ? '주의' : '확인 필요';
+          const guide = connection ? '기본 실행은 보안 서버 연결 없이 사용합니다. 실제 기록이 필요하면 담당자가 제공한 연결 환경을 확인하세요. 내 PC 조회는 별도로 사용할 수 있습니다.'
+            : n.resource === 'events' ? '보안 기록에서 사건의 근거와 규칙을 확인하세요. 경보만으로 침해를 확정하거나 자동 조치하지 않습니다.'
+            : warning ? '기기·세션 상태와 원인을 확인하고 필요하면 담당자에게 문의하세요.' : '연결 상태와 오류 내용을 확인한 뒤 「다시 불러오기」를 직접 누르세요.';
+          li.append(text('strong', `${label} · ${valueText(n.code)}`), text('p', `대상: ${[...new Set(n.resources)].join(', ')}`), text('p', `내용: ${valueText(n.message)}`), text('p', `다음 행동: ${guide}`)); ul.append(li);
+        }
+        alerts.append(text('p', `${groups.size}개 안내로 묶었습니다. 연결 오류는 위험 탐지 결과가 아닙니다.`), ul);
+      }
       root.append(alerts);
       const help = document.createElement('section'); help.append(text('h3', '도움정보 진단'));
       let safe = null;

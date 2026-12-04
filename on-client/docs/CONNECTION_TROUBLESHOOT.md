@@ -18,9 +18,9 @@ Node.js 는 22~24 를 지원하며, 수업·검사 기준 버전은 24.19.0 입�
 |---|---|---|
 | Node.js 22~24(수업·검사 기준 24.19.0) | 학생 | 설치 후 PowerShell 창을 새로 엽니다 |
 | 4차 시작 틀 배포본 | 운영자(ALEPH 13단계 화면에 공지) | 공지된 곳에서만 받습니다 |
-| 계정 연결용 native 호스트 설정 파일 | 시작 틀 0.2.12의 실행 도구가 자동 준비 | 같은 프로젝트에서 실행합니다. 직접 만들거나 남의 파일을 복사하지 않습니다. 구버전은 기존 작업을 보존해 갱신합니다 |
-| SDP 연결용 개인 설정 파일·인증서 | 운영자 | 안내받은 경로를 넣습니다. 프로젝트·Git·제출물 밖에 보관합니다 |
-| 학생 계정과 AI 앱 권한 발급 | 운영자 | 화면 순서대로 확인·승인만 합니다 |
+| 계정 연결용 native 호스트 설정 파일 | 실행 도구가 자동으로 준비합니다(시작 틀 0.2.13 이후) | 받을 파일이 없습니다. 실행 도구로 켜면 창에 「계정 연결 준비가 끝났습니다」가 나옵니다. 이 문구가 없거나 `NATIVE_HOST_DISABLED` 가 나오면 예전 시작 틀이므로 기존 작업을 보존하는 업데이트 도구로 최신판으로 바꿉니다. 직접 만들거나 남의 파일을 복사하지 않습니다 |
+| SDP 연결용 개인 설정 파일·인증서 | 수업에서는 학생에게 발급하지 않습니다 | 준비할 것이 없습니다. 기본 실행에서 보호 현황(로그인 정보·업무 앱·보안 기록·기기·세션)이 「연결 없음」으로 보이는 것이 정상입니다 |
+| 학생 계정과 AI 앱 권한 | 운영자가 미리 준비합니다 | 받을 파일이 없습니다. 화면에서 「계정 연결 시작」과 「AI 연결 시작」을 차례로 진행해 확인·승인합니다 |
 | 수업용 AI 게이트의 앱 전용 모델 목록 처리(새 게이트 버전 반영) | 운영자 | 반영 전에는 모델 점검이 실패할 수 있으며 학생 잘못이 아닙니다 |
 | SDP 사건과 AI 계정의 대응 등록(18단계) | 운영자(서명 승인) | 대응 파일을 직접 만들지 않습니다 |
 | 20단계 공개 패키지 조회 허용 목록 | 운영자 | 비어 있으면 미조회가 정상입니다 |
@@ -40,24 +40,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1
 | `-Port 5190` | 5189 를 다른 프로그램이 쓸 때 다른 포트로 켭니다. 브라우저 주소도 같은 포트로 엽니다 |
 | `-Background` | 창 없이 켭니다. 안내된 프로세스 번호의 node 를 작업 관리자에서 끄면 꺼집니다 |
 | `-Demo` | 예제 자료로 켭니다. 실제 연결이 아니며 SDP 설정과 함께 쓸 수 없습니다(SDP_HOST_DEMO_CONFLICT) |
-| `-NativeHostConfig "<안내받은 절대 경로>"` | 계정 연결·AI 앱 승인에 쓰는 설정 |
+| `-NativeHostConfig "<절대 경로>"` | 학생은 쓰지 않습니다. 실행 도구가 계정 연결 설정을 자동으로 준비합니다(담당자 점검용) |
 | `-NoNativeHost` | 자동 계정 연결 준비를 사용하지 않는 로컬 확인. 명시한 NativeHostConfig와 함께 쓸 수 없습니다 |
-| `-SdpHostConfig "<안내받은 절대 경로>"` | 본인·기기·업무 앱 판정·보안 기록에 쓰는 SDP 연결 설정 |
+| `-SdpHostConfig "<절대 경로>"` | 학생은 쓰지 않습니다. 학원 SDP 서버 연결용이며 수업에서는 발급하지 않습니다(담당자 점검용) |
 | `-WaitSeconds 30` | 켜짐 확인을 기다리는 시간(1~120초, 기본 20) |
 
-두 설정을 함께 쓸 때:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1 -NativeHostConfig "C:\AlekovPrivate\native.json" -SdpHostConfig "C:\AlekovPrivate\sdp-host.json"
-```
-
-경로는 예시입니다. 두 설정은 용도가 달라 서로 대신 쓸 수 없고, 함께 켰다고 SDP 계정과 ALEPH 계정이 같은 사람으로 인정되지도 않습니다(18단계 대응 등록은 운영자 몫).
+학생은 기본 명령만 씁니다. `-NativeHostConfig`·`-SdpHostConfig` 는 담당자가 점검할 때만 쓰는 옵션이며, 학생에게 설정 파일을 따로 보내지 않습니다.
 
 ## 4. 상태를 구분하는 법
 
 | 화면에 보이는 것 | 뜻 | 성공인가 |
 |---|---|---|
-| 연결 없음(disconnected), 미연결(NOT_MOUNTED) | 이 실행에 그 연결이 켜지지 않음 | 아니오 |
+| 연결 없음(disconnected), 미연결(NOT_MOUNTED) | 이 실행에 그 연결이 켜지지 않음. 보호 현황은 기본 실행에서 늘 이 상태이며 정상입니다 | 아니오(오류도 아님) |
 | 예제(demo) | 예제 자료 | 아니오 |
 | 승인 대기(awaiting_approval), 확인 번호 표시 | 포털에서 승인을 기다림 | 아니오 |
 | 권한 준비 중(ON_AI_PROVISIONING_PENDING) | 운영자 준비가 끝나지 않았거나 확인할 수 없음 | 아니오 |
@@ -81,7 +75,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1 -Na
 
 | 코드 | 원인 | 학생 확인 | 운영자 확인 | 다시 시도 조건 |
 |---|---|---|---|---|
-| NATIVE_HOST_DISABLED, NATIVE_LOGIN_NOT_MOUNTED | 이 실행에 계정 연결 설정이 없음 | 최신 시작 틀의 실행 도구로 켰는지, Demo·NoNativeHost로 실행하지 않았는지 | 시작 틀·실행 경로와 자동 준비 오류 확인 | 기존 작업을 보존해 시작 틀을 갱신하고 다시 켜기 |
+| NATIVE_HOST_DISABLED, NATIVE_LOGIN_NOT_MOUNTED | 이 실행에 계정 연결 설정이 없음. `npm start` 처럼 실행 도구 없이 켰거나, 예전 시작 틀(0.2.11)이라 실행 도구로 켜도 자동 준비가 없는 경우 | 받을 설정 파일은 없습니다. 실행 도구로 켰는지, Demo·NoNativeHost로 켜지 않았는지, 창에 「계정 연결 준비가 끝났습니다」가 나왔는지 봅니다 | 시작 틀 판·자동 준비 오류 확인 | 기존 작업을 보존해 최신 시작 틀로 갱신하고 실행 도구로 다시 켜기 |
 | NATIVE_LOGIN_PENDING, NATIVE_LOGIN_STATUS_ONLY | 포털 번호 확인 전 | 포털에서 같은 번호 확인 후 「로그인 확인 완료」 | 없음 | 포털 확인 뒤 |
 | NATIVE_HOST_EXPIRED, NATIVE_LOGIN_EXPIRED_LOCAL | 확인 기한 지남 | 「계정 연결 취소」 뒤 새로 시작 | 없음 | 새로 시작 |
 | NATIVE_HOST_CONTEXT_CHANGED | 계정·로그인·파일·프로젝트 연속성이 바뀜 | 취소 뒤 새로 시작. 같은 계정인지 확인 | 반복되면 설정·프로젝트 등록 확인 | 새로 시작 |
@@ -94,7 +88,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1 -Na
 
 | 코드 | 원인 | 학생 확인 | 운영자 확인 | 다시 시도 조건 |
 |---|---|---|---|---|
-| ALEKOV_CONNECT_NOT_MOUNTED, ALEKOV_CONNECT_UNAVAILABLE | 이 버전에 연결 경로 없음 | 기다림. 판정·기록은 그대로 사용 | 배포본·설정 | 새 배포본 뒤 |
+| ALEKOV_CONNECT_NOT_MOUNTED, ALEKOV_CONNECT_UNAVAILABLE | 계정 연결 준비 없이 켜져 AI 연결 기능이 꺼짐(위 NATIVE_HOST_DISABLED 와 함께 나옴) | 받을 파일은 없습니다. 위 NATIVE_HOST_DISABLED 와 같은 순서로 최신판 갱신 뒤 실행 도구로 다시 켭니다. 판정·기록은 그대로 사용 | 시작 틀 판 | 갱신·재실행 뒤 |
 | ALEKOV_CONNECT_EXPIRED, ALEKOV_CONNECT_NOT_FOUND | 승인 기한 지남·요청 없음 | 이미 승인했으면 「상태 다시 확인」 먼저, 아니면 취소 뒤 새로 | 없음 | 새로 시작 |
 | ALEKOV_CONNECT_REJECTED | 승인 계정이 지금 로그인과 다름 | 같은 계정인지 확인 | 없음 | 확인 뒤 새로 |
 | ALEKOV_CONNECT_CONTEXT_CHANGED, ALEKOV_CONNECT_CONTEXT_UNVERIFIED | 계정·프로젝트·세션 변경 | 계정 연결부터 다시 | 프로젝트 등록 | 다시 로그인 뒤 |
@@ -125,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1 -Na
 | CONTRACT_MISMATCH(화면 확인 불가) | 응답이나 확인 범위(coverage) 형식이 맞지 않음, 오래된 확인 시각 | 다시 불러오기 한 번 | SDP relay 버전·시계 | 직접 다시 |
 | ENGINE_RESULT_UNVERIFIED | 서버 응답 확인 불가 | 도움정보를 담당자에게 | relay·설정 | 원인 확인 뒤 |
 | SUBJECT_SCOPE_UNVERIFIED | 현재 로그인과 사건·프로젝트 연결 확인 불가 | SDP 설정을 넣었는지 | SDP 등록부·세션 | 확인 뒤 |
-| ENGINE_NOT_CONNECTED | 기존 서버 연결 없음 | `-SdpHostConfig` 여부 | SDP 설정 발급 | 설정 뒤 |
+| ENGINE_NOT_CONNECTED | 학원 SDP 서버에 연결하지 않은 기본 실행 | 할 일 없음. 정상 상태입니다 | 없음(수업에서는 SDP 설정을 발급하지 않음) | 해당 없음 |
 | 정상 응답 0건 | 보여 줄 기록이 없음 | 실패가 아님 | 없음 | 해당 없음 |
 
 ## 6. 하지 말 것

@@ -10,6 +10,7 @@ import {createSdpActionConfiguration} from './actions/sdp-action-engine.mjs';
 import {readActionStartupConfiguration} from './actions/action-startup-config.mjs';
 import {engineMethod,engineError,loadEngine,demoEngine} from './engine.mjs';
 import {readSdpHostConfiguration} from './engine/sdp-host-config.mjs';
+import {validateXdrDashboard} from './xdr/dashboard-contract.mjs';
 import {createSdpHostEngine,isOwnedSdpHostEngine,openSdpIncidentOperation,readSdpIncidentOperation,assertSdpIncidentOperation,closeSdpIncidentOperation} from './engine/sdp-host.mjs';
 import {attachTrustedAppAssembly} from './engine/trusted-app-assembly.mjs';
 import {createOnAiService,validateLearnerSupportGuide} from './ai/service.mjs';
@@ -29,7 +30,7 @@ const id=value=>typeof value==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.te
 const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const text=value=>typeof value==='string'&&value.length<=2000;
 const files=new Map([['/','public/index.html'],['/index.html','public/index.html'],['/app.js','public/app.js'],['/style.css','public/style.css'],['/vulnerabilities-view.mjs','public/vulnerabilities-view.mjs'],['/student/extension.mjs','student/extension.mjs'],
-  ['/ai-connect.mjs','public/ai-connect.mjs'],['/student-appearance.mjs','public/student-appearance.mjs'],['/pc-status-view.mjs','public/pc-status-view.mjs'],
+  ['/ai-connect.mjs','public/ai-connect.mjs'],['/student-appearance.mjs','public/student-appearance.mjs'],['/pc-status-view.mjs','public/pc-status-view.mjs'],['/resource-view.mjs','public/resource-view.mjs'],['/xdr-dashboard.mjs','public/xdr-dashboard.mjs'],['/xdr-dashboard-contract.mjs','src/xdr/dashboard-contract.mjs'],
   ...['alekov-ai-explain','alekov-app-icon','alekov-connect-approval','alekov-connection-unknown','alekov-empty-records'].map(name=>[`/assets/alekov/${name}.webp`,`public/assets/alekov/${name}.webp`])]);
 const connectionRoutes=new Map(['start','finish','status','cancel'].map(kind=>[`/api/ai/connect/${kind}`,kind]));
 // 학생 꾸밈 고정 route: 정규화 DTO, 검증된 색 변수 CSS, 꾸밈이 고른 허용 그림만. student 폴더 목록·임의 파일 제공은 없다.
@@ -45,6 +46,7 @@ const safeErrors=Object.freeze({
   HOST_REJECTED:[403,'로컬 실행 주소를 확인하세요.'],QUERY_REJECTED:[400,'지원하지 않는 요청입니다.'],
   ORIGIN_REJECTED:[403,'앱 화면에서 다시 요청하세요.'],EVENT_NOT_FOUND:[404,'본인 기록에서 사건을 찾을 수 없습니다.'],
   APP_NOT_FOUND:[404,'업무 앱을 찾을 수 없습니다.'],
+  RESOURCE_NOT_CONFIGURED:[503,'보호 자료 연결 설정이 없습니다. 담당자에게 개인 연결 설정을 확인하세요.'],
   REQUEST_CANCELLED:[499,'연결이 종료되어 요청을 취소했습니다.'],
   REQUEST_TIMEOUT:[503,'요청 처리 시간이 초과됐습니다. 연결 상태를 확인한 뒤 다시 시도하세요.'],
   ON_AI_PROVISIONING_PENDING:[503,'학생 앱의 현재 계정 연결과 앱 전용 AI 이용 권한을 담당자에게 확인하세요.'],
@@ -438,6 +440,7 @@ export function createOnServer(serverOptions={}) {
       const url=new URL(req.url,`http://${host}`);
       if(url.search)throw engineError('QUERY_REJECTED','지원하지 않는 요청입니다.',400);
       if(url.pathname.startsWith('/api/')&&req.headers['sec-fetch-site']==='cross-site')throw engineError('ORIGIN_REJECTED','');
+      if(url.pathname.startsWith('/api/')&&req.headers.origin!==undefined&&req.headers.origin!==`http://${host}`)throw engineError('ORIGIN_REJECTED','',403);
       if(req.method==='POST'&&req.headers.origin!==`http://${host}`)throw engineError('ORIGIN_REJECTED','앱 화면에서 다시 요청하세요.',403);
       if(url.pathname==='/api/pc/status'){
         if(req.method!=='GET'){send(405,{ok:false,error:{code:'METHOD_NOT_ALLOWED',message:'조회만 지원합니다.',retryable:false}});return;}
@@ -477,6 +480,24 @@ export function createOnServer(serverOptions={}) {
         const input=await bounded(()=>jsonBody(req,keys,(_key,value)=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)));
         const output=await bounded(signal=>connections[kind](input,{signal}));
         send(output.status,output.body);return;
+      }
+      if(req.method==='GET'&&url.pathname==='/api/xdr/dashboard'){
+        if(!sdpHostEngine)throw engineError('RESOURCE_NOT_CONFIGURED','');
+        const identity=await bounded(()=>sdpHostEngine.readIdentity({signal:lifetime.signal}));
+        const scope=Object.freeze({subjectId:identity.user.id,projectId:sdpHostEngine.projectId,appId:'aleph-on',audience:'on-client'});
+        const resource=await bounded(()=>sdpHostEngine.openResource({appId:'xdr-dashboard'},scope,{signal:lifetime.signal}));
+        if(resource.outcome!=='received'||resource.contentType!=='application/json')throw engineError('ENGINE_RESULT_UNVERIFIED','');
+        let data;try{data=validateXdrDashboard(JSON.parse(resource.body),identity.user.id);}catch{throw engineError('ENGINE_RESULT_UNVERIFIED','');}
+        send(200,{ok:true,data});return;
+      }
+      if((req.method==='GET'&&url.pathname==='/api/resources')||(req.method==='POST'&&url.pathname==='/api/resources/open')){
+        if(!sdpHostEngine)throw engineError('RESOURCE_NOT_CONFIGURED','');
+        const input=req.method==='POST'?await bounded(()=>jsonBody(req,['appId'])):null;
+        if(input&&!id(input.appId))throw engineError('REQUEST_INVALID','');
+        const identity=await bounded(()=>sdpHostEngine.readIdentity({signal:lifetime.signal}));
+        const scope=Object.freeze({subjectId:identity.user.id,projectId:sdpHostEngine.projectId,appId:'aleph-on',audience:'on-client'});
+        const data=await bounded(()=>input?sdpHostEngine.openResource(input,scope,{signal:lifetime.signal}):sdpHostEngine.readResourceApps(scope,{signal:lifetime.signal}));
+        send(200,{ok:true,data});return;
       }
       const gets=new Map([['/api/me',['readIdentity','identity']],['/api/apps',['readApps','apps']],['/api/events',['readEvents','events']],['/api/devices',['readDevices','devices']],['/api/sessions',['readSessions','sessions']]]);
       if(req.method==='GET'&&gets.has(url.pathname)){

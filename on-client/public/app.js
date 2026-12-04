@@ -3,6 +3,10 @@
 // 기존 연결의 자동 재시도 없음. 로컬 PC 조회의 주기적 확인은 학생이 직접 선택한다.
 import { normalizeScan, createVulnerabilitiesView } from '/vulnerabilities-view.mjs';
 import {mountPcStatus} from '/pc-status-view.mjs';
+import {mountResources} from '/resource-view.mjs';
+import {mountXdrDashboard} from '/xdr-dashboard.mjs';
+let resourceView;
+let xdrDashboard;
 
 const STUDENT_MODULE = '/student/extension.mjs';
 const STUDENT_PENDING = '학생 구현 대기';
@@ -727,8 +731,9 @@ async function copyConnectHelp() {
 
 // 다시 불러온 로그인·세션이 바뀌면 화면의 연결 진행을 버린다. 서버도 scope 전환을 직접 막는다.
 function noteIdentity(resource) {
-  if (resource.status !== 'ok') return;
+  if (resource.status !== 'ok') {resourceView?.clear();xdrDashboard?.clear();return;}
   const key = `${resource.data.user.id}|${resource.data.session.id}`;
+  if (lastIdentityKey !== null && lastIdentityKey !== key) {resourceView?.clear();xdrDashboard?.clear();}
   if (lastIdentityKey !== null && lastIdentityKey !== key && aiConnect) aiConnect.reset();
   // 계정 연결 확인도 화면 진행만 버린다. 서버 취소를 보내거나 취소됐다고 표시하지 않는다.
   if (lastIdentityKey !== null && lastIdentityKey !== key && nativeLogin) nativeLogin.reset();
@@ -1445,6 +1450,8 @@ function cancelInteractive() {
 }
 
 async function loadAll() {
+  xdrDashboard?.clear();
+  resourceView?.clear();
   const gen = ++generation;
   if (refreshController) refreshController.abort();
   const controller = new AbortController();
@@ -1483,6 +1490,8 @@ async function loadAll() {
 function init() {
   const pcHost = document.getElementById('pc-status');
   if (pcHost) mountPcStatus(pcHost);
+  resourceView=mountResources($('protected-resources'));
+  xdrDashboard=mountXdrDashboard($('xdr-dashboard'));
   setupNav();
   $('refresh').addEventListener('click', () => loadAll());
   $('diag-load').addEventListener('click', () => loadDiagnostics());

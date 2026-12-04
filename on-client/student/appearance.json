@@ -1,0 +1,10 @@
+{
+  "schema": "alekov.student-appearance.v1",
+  "appName": "크롱",
+  "dashboardPreset": "student-first",
+  "palette": {
+    "accent": "#0f766e",
+    "background": "#f3f7f7",
+    "surface": "#ffffff"
+  }
+}

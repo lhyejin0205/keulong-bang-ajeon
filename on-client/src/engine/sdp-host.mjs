@@ -2,7 +2,7 @@
 import {types} from 'node:util';
 import {createHash,randomUUID} from 'node:crypto';
 import {getSdpHostProjectId,captureSdpHostCredentials,verifySdpHostCredentials,closeSdpHostCredentials,postSdpHostAdmission,sdpHostError,sdpHostRecord,sdpHostSignal,
-  postSdpHostOwnReceipt,sdpHostReceiptEnabled} from './sdp-host-config.mjs';
+  postSdpHostOwnReceipt,sdpHostReceiptEnabled,getSdpResourceAppIds,getSdpHostResource} from './sdp-host-config.mjs';
 import {isNativeHostContext,openNativeHostOperation,issueNativeHostReceipt,assertNativeHostOperation,closeNativeHostOperation} from '../connection/native-context.mjs';
 
 const engines=new WeakMap(),incidentOperations=new WeakMap();
@@ -212,6 +212,34 @@ export function createSdpHostEngine(configuration){
       for(const value of apps){const app=sdpHostRecord(value,['id','name','subjectId','projectId']);if(!match(ID,app.id)||!safeName(app.name)||ids.has(app.id))resultError();if(app.subjectId!==scope.subjectId||app.projectId!==scope.projectId)scopeError();ids.add(app.id);result.push(Object.freeze({id:app.id,name:app.name,subjectId:app.subjectId,projectId:app.projectId}));}
       return Object.freeze(result);
     });},
+    async readResourceApps(scope,call={}){
+      const allowed=getSdpResourceAppIds(configuration);
+      if(!allowed.length)throw sdpHostError('RESOURCE_NOT_CONFIGURED');
+      return Object.freeze((await api.readApps(scope,call)).filter(app=>allowed.includes(app.id)));
+    },
+    async openResource(rawInput,rawScope,call={}){return execute(state,call,async operation=>{
+      const input=sdpHostRecord(rawInput,['appId']),scope=readScope(rawScope,projectId);
+      if(!match(ID,input.appId))resultError();
+      if(!getSdpResourceAppIds(configuration).includes(input.appId))throw sdpHostError('RESOURCE_NOT_CONFIGURED');
+      const before=await readEndpoint(operation,'context',base(operation));sameScope(scope,before.context);
+      const apps=await readEndpoint(operation,'apps',{...base(operation),sessionId:before.context.sessionId});
+      sameGeneration(before.context,apps.context);sameScope(scope,apps.context);
+      if(!Array.isArray(apps.data.apps)||apps.data.apps.length>100)resultError();
+      const ids=new Set();let target;
+      for(const value of apps.data.apps){const app=sdpHostRecord(value,['id','name','subjectId','projectId']);
+        if(!match(ID,app.id)||!safeName(app.name)||ids.has(app.id))resultError();
+        if(app.subjectId!==scope.subjectId||app.projectId!==projectId)scopeError();
+        ids.add(app.id);if(app.id===input.appId)target=app;
+      }
+      if(!target)scopeError();
+      const resource=await getSdpHostResource(operation.snapshot,input.appId,{signal:operation.controller.signal});
+      operation.assertAlive();
+      // 자원을 읽는 동안 로그인·정책·등록부가 바뀌면 받은 내용을 화면에 넘기지 않는다.
+      const after=await readEndpoint(operation,'context',base(operation));sameGeneration(before.context,after.context);sameScope(scope,after.context);
+      return Object.freeze({appId:target.id,name:target.name,subjectId:scope.subjectId,projectId,
+        outcome:resource.status===200?'received':resource.status===403?'denied':'challenge',
+        status:resource.status,requestId:resource.requestId,contentType:resource.contentType,body:resource.body,checkedAt:new Date().toISOString()});
+    },12000);},
     async decideAccess(rawInput,rawScope,call={}){return execute(state,call,async operation=>{
       const input=sdpHostRecord(rawInput,['appId','requestId']),scope=readScope(rawScope,projectId);if(!match(ID,input.appId)||!match(UUID,input.requestId))resultError();
       const before=await readEndpoint(operation,'context',base(operation));sameScope(scope,before.context);

@@ -22,6 +22,7 @@ export const LIMITS = Object.freeze({ files: 2000, fileBytes: 10 * 1024 * 1024, 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const TEMPLATE = join(HERE, 'portable', 'START_HERE.template.md');
 const STANDALONE_FILES=Object.freeze(['src/standalone-server.mjs','src/portable/personal-config.mjs','src/portable/personal-model-http.mjs','src/portable/personal-ai.mjs','public/portable/personal.html','public/portable/personal.js','public/portable/personal.css','public/portable/standalone.js','tools/start-standalone.ps1','docs/PERSONAL_AI_SETUP.md']);
+const SDP_STUDENT_FILES=Object.freeze([...STANDALONE_FILES,'src/student-launcher.mjs','src/connection/sdp-client.mjs','src/connection/sdp-proof.mjs','public/connection/index.html','public/connection/connection.js','public/connection/connection.css','public/resource-view.mjs','public/xdr-dashboard.mjs','src/xdr/dashboard-contract.mjs','tools/start-student.ps1','tools/sdp-private-directory.ps1','docs/SDP_STUDENT_SETUP.md']);
 
 // 내용과 관계없이 늘 빼는 폴더(이름이 정확히 같을 때). 의존성·캐시·Git 기록·운영 기록.
 export const EXCLUDED_DIRECTORIES = Object.freeze(['.git', 'node_modules', '.local', 'receipts', '.cache', '.npm', '.parcel-cache', '.vercel', 'coverage', '.idea', '.vscode', '.credentials', '.connections', 'credentials', 'vault', 'registry', 'native-vault', 'native-registry', 'nativevault', 'nativeregistry', 'app-vault', 'app_vault', '.vault', '.registry', 'sessions', 'tokens', 'logs', 'test', '__pycache__']);
@@ -204,7 +205,9 @@ export async function exportStudentPackage({ source: sourceInput, out: outInput,
   if(checklist){const bytes=(await stableRead(checklist[1])).bytes,rel='FINAL_RELEASE_CHECKLIST.md';if(!have.has(rel))toolFiles.push({path:rel,bytes:bytes.length,sha256:sha(bytes),origin:'package',data:bytes});}
   const effective=new Set([...have.keys(),...toolFiles.map(f=>f.path)]),standalone=have.has('src/standalone-server.mjs');
   if(standalone){for(const p of STANDALONE_FILES)if(!effective.has(p))fail('EXPORT_STANDALONE_INCOMPLETE',`독립 실행 구성 파일이 없습니다: ${p}. 도구 묶음을 확인하세요.`,{path:p});}
-  const startCommand=standalone?'node src/standalone-server.mjs':'node src/server.mjs',demoCommand=startCommand+' --demo',launcher=standalone?'start-standalone.ps1':'start-alekov.ps1';
+  const student=have.has('src/student-launcher.mjs');
+  if(student)for(const p of SDP_STUDENT_FILES)if(!effective.has(p))fail('EXPORT_STANDALONE_INCOMPLETE',`SDP 실행 구성 파일이 없습니다: ${p}. 도구 묶음을 확인하세요.`,{path:p});
+  const startCommand=student?'node src/student-launcher.mjs':standalone?'node src/standalone-server.mjs':'node src/server.mjs',demoCommand=(standalone?'node src/standalone-server.mjs':'node src/server.mjs')+' --demo',launcher=student?'start-student.ps1':standalone?'start-standalone.ps1':'start-alekov.ps1';
   const startBytes=Buffer.from(await renderStart({appName,createdAt,starterVersion,fileCount:plan.files.length+toolFiles.length+1,startCommand,demoCommand,launcher}),'utf8');
   const listed = [...plan.files.map(({ abs,proof, ...row }) => row), ...toolFiles.map(({ data, ...row }) => row), { path: START_NAME, bytes: startBytes.length, sha256: sha(startBytes), origin: 'package' }];
   const manifest = {
@@ -258,7 +261,7 @@ function validateManifest(m){
   const bad=()=>fail('VERIFY_MANIFEST_INVALID','패키지 목록의 필드·경로·해시·필수 파일·합계를 확인하세요.');
   if(!exact(m,['schema','createdAt','appName','appNameNote','starter','runtime','totals','files','excluded'])||m.schema!==PACKAGE_SCHEMA||typeof m.createdAt!=='string'||!Number.isFinite(Date.parse(m.createdAt))||new Date(m.createdAt).toISOString()!==m.createdAt||typeof m.appName!=='string'||normalizeAppName(m.appName)!==m.appName||typeof m.appNameNote!=='string'||m.appNameNote.length>500)bad();
   if(!exact(m.starter,['packageVersion','starterManifest'])||typeof m.starter.packageVersion!=='string'||m.starter.packageVersion.length>128||!['present','missing'].includes(m.starter.starterManifest))bad();
-  if(!exact(m.runtime,['node','exporterNode','start','demo','defaultEngineMode','workbenchRequired','portalRequired'])||m.runtime.node!==null&&(typeof m.runtime.node!=='string'||m.runtime.node.length>128)||typeof m.runtime.exporterNode!=='string'||!/^v\d+\.\d+\.\d+$/.test(m.runtime.exporterNode)||!['node src/server.mjs','node src/standalone-server.mjs'].includes(m.runtime.start)||m.runtime.demo!==m.runtime.start+' --demo'||m.runtime.defaultEngineMode!=='disconnected'||m.runtime.workbenchRequired!==false||m.runtime.portalRequired!==false)bad();
+  if(!exact(m.runtime,['node','exporterNode','start','demo','defaultEngineMode','workbenchRequired','portalRequired'])||m.runtime.node!==null&&(typeof m.runtime.node!=='string'||m.runtime.node.length>128)||typeof m.runtime.exporterNode!=='string'||!/^v\d+\.\d+\.\d+$/.test(m.runtime.exporterNode)||!['node src/server.mjs','node src/standalone-server.mjs','node src/student-launcher.mjs'].includes(m.runtime.start)||m.runtime.demo!==(m.runtime.start==='node src/student-launcher.mjs'?'node src/standalone-server.mjs':m.runtime.start)+' --demo'||m.runtime.defaultEngineMode!=='disconnected'||m.runtime.workbenchRequired!==false||m.runtime.portalRequired!==false)bad();
   if(!exact(m.totals,['files','bytes'])||!Array.isArray(m.files)||m.files.length<1||m.files.length>LIMITS.files||!exact(m.excluded,['directories','secretFiles']))bad();
   for(const list of [m.excluded.directories,m.excluded.secretFiles])if(!Array.isArray(list)||list.length>LIMITS.files||list.some(p=>!safePath(p))||new Set(list.map(p=>p.toLowerCase())).size!==list.length)bad();
   const seen=new Set();let bytes=0;
@@ -266,8 +269,10 @@ function validateManifest(m){
   if(bytes>LIMITS.totalBytes||m.totals.files!==m.files.length||m.totals.bytes!==bytes)bad();
   for(const p of ['package.json','README.md','.env.example','src/server.mjs','student/extension.mjs',START_NAME,'tools/export-student-package.mjs','tools/portable/START_HERE.template.md','docs/AFTER_COURSE_GUIDE.md','docs/FINAL_PACKAGE.md'])if(!seen.has(p.toLowerCase()))bad();
   if(seen.has('tools/portable/final_release_checklist.template.md')&&!seen.has('final_release_checklist.md'))bad();
-  if(m.runtime.start==='node src/standalone-server.mjs')for(const p of STANDALONE_FILES)if(!seen.has(p.toLowerCase()))bad();
-  if(seen.has('src/standalone-server.mjs')&&m.runtime.start!=='node src/standalone-server.mjs')bad();
+  if(m.runtime.start!=='node src/server.mjs')for(const p of STANDALONE_FILES)if(!seen.has(p.toLowerCase()))bad();
+  if(m.runtime.start==='node src/student-launcher.mjs')for(const p of SDP_STUDENT_FILES)if(!seen.has(p.toLowerCase()))bad();
+  if(seen.has('src/student-launcher.mjs')&&m.runtime.start!=='node src/student-launcher.mjs')bad();
+  if(seen.has('src/standalone-server.mjs')&&m.runtime.start==='node src/server.mjs')bad();
 }
 export async function verifyStudentPackage(dirInput) {
   const dir = resolve(dirInput);

@@ -8,7 +8,7 @@ import {types} from 'node:util';
 
 const configurations=new WeakMap(),snapshots=new WeakMap();
 const CONFIG_KEYS=['schema','projectId','host','port','servername','caFile','certFile','keyFile','tokenFile'];
-const CODES=new Set(['ENGINE_NOT_CONNECTED','ENGINE_RESULT_UNVERIFIED','SUBJECT_SCOPE_UNVERIFIED','ENGINE_TIMEOUT','REQUEST_CANCELLED']);
+const CODES=new Set(['ENGINE_NOT_CONNECTED','ENGINE_RESULT_UNVERIFIED','SUBJECT_SCOPE_UNVERIFIED','ENGINE_TIMEOUT','REQUEST_CANCELLED','RESOURCE_NOT_CONFIGURED']);
 const MAX_RESPONSE=65536;
 // C2-R2b SOURCE(운영 비활성): relay 조치 전용 경로 /alekov/actions/*. host 소유 조치 engine 만 부른다.
 const ACTION_BASE=['appId','audience','projectId','sessionId'],ACTION_COMMAND=[...ACTION_BASE,'requestId','eventId','actionId','targetId','targetGeneration','snapshotDigest'];
@@ -110,20 +110,33 @@ export async function readSdpHostConfiguration(file,options){
     const {projectRoot:rawProject}=sdpHostRecord(options,['projectRoot']),projectRoot=absolutePath(rawProject),configPath=absolutePath(file),projectProof=directoryProof(projectRoot);
     if(under(configPath,projectRoot))throw 0;
     // c1(#968): receiptPort(선택) — 자기 기기 철회 본인 영수증 전용 SDP listener 포트. 없으면 그 경로는 꺼져 있다.
-    const initial=readFileEvidence(configPath,8192),profile=sdpHostRecord(parseSdpHostJson(initial.text),CONFIG_KEYS,['receiptPort']);
+    const initial=readFileEvidence(configPath,8192),profile=sdpHostRecord(parseSdpHostJson(initial.text),CONFIG_KEYS,['receiptPort','resources']);
     if(profile.schema!=='alekov.sdp.host.v1'||typeof profile.projectId!=='string'||!/^[a-z][a-z0-9_-]{0,63}$/.test(profile.projectId)
       ||typeof profile.host!=='string'||!(isIP(profile.host)||dns(profile.host))||!dns(profile.servername)||isIP(profile.servername)
       ||!Number.isSafeInteger(profile.port)||profile.port<1||profile.port>65535
       ||Object.hasOwn(profile,'receiptPort')&&(!Number.isSafeInteger(profile.receiptPort)||profile.receiptPort<1||profile.receiptPort>65535||profile.receiptPort===profile.port))throw 0;
+    const resources=[];const resourceIds=new Set();
+    if(Object.hasOwn(profile,'resources')){
+      if(!Array.isArray(profile.resources)||profile.resources.length>20)throw 0;
+      for(const raw of profile.resources){
+        const item=sdpHostRecord(raw,['appId','service','path']);
+        if(typeof item.appId!=='string'||!/^[a-z][a-z0-9-]{0,62}$/.test(item.appId)||resourceIds.has(item.appId)
+          ||typeof item.service!=='string'||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(item.service)||!item.service.startsWith(profile.projectId+'.')
+          ||typeof item.path!=='string'||item.path.length>512||!/^\/(?:[A-Za-z0-9_~.-]+(?:\/[A-Za-z0-9_~.-]+)*)?$/.test(item.path)
+          ||item.path.split('/').some(part=>part==='.'||part==='..'))throw 0;
+        resourceIds.add(item.appId);resources.push(item);
+      }
+    }
     for(const field of ['caFile','certFile','keyFile','tokenFile']){absolutePath(profile[field]);if(under(profile[field],projectRoot))throw 0;}
     const ca=readFileEvidence(profile.caFile,65536),cert=readFileEvidence(profile.certFile,65536),key=readFileEvidence(profile.keyFile,65536);
-    const state={profile,projectRoot,projectProof,ca:pem(ca.text,'ca'),cert:pem(cert.text,'cert'),key:pem(key.text,'key'),fixed:[{proof:initial.proof,limit:8192},{proof:ca.proof,limit:65536},{proof:cert.proof,limit:65536},{proof:key.proof,limit:65536}]};
+    const state={profile,resources:Object.freeze(resources),projectRoot,projectProof,ca:pem(ca.text,'ca'),cert:pem(cert.text,'cert'),key:pem(key.text,'key'),fixed:[{proof:initial.proof,limit:8192},{proof:ca.proof,limit:65536},{proof:cert.proof,limit:65536},{proof:key.proof,limit:65536}]};
     currentFiles(state);
     const configuration=Object.freeze(Object.create(null));configurations.set(configuration,state);return configuration;
   }catch{throw sdpHostError('ENGINE_NOT_CONNECTED');}
 }
 // 같은 서버 전용 엔진에서만 사용한다. 반환값에는 PEM/JWT/경로를 넣지 않는다.
 export function getSdpHostProjectId(configuration){return getConfiguration(configuration).profile.projectId;}
+export function getSdpResourceAppIds(configuration){return Object.freeze(getConfiguration(configuration).resources.map(item=>item.appId));}
 export function captureSdpHostCredentials(configuration){
   const state=getConfiguration(configuration),token=currentFiles(state),snapshot=Object.freeze(Object.create(null));
   snapshots.set(snapshot,{state,token:token.token,tokenProof:token.proof});return snapshot;
@@ -131,6 +144,63 @@ export function captureSdpHostCredentials(configuration){
 function getSnapshot(snapshot){if(!snapshot||types.isProxy(snapshot)||!snapshots.has(snapshot))throw sdpHostError('ENGINE_NOT_CONNECTED');return snapshots.get(snapshot);}
 export function verifySdpHostCredentials(snapshot){const entry=getSnapshot(snapshot),now=currentFiles(entry.state);if(!sameProof(now.proof,entry.tokenProof))throw sdpHostError('SUBJECT_SCOPE_UNVERIFIED');}
 export function closeSdpHostCredentials(snapshot){snapshots.delete(snapshot);}
+// 보호 자원은 운영자 프로필의 고정 GET 경로만 사용한다. 브라우저는 appId만 선택한다.
+// 판정 결과를 재사용하지 않고 원 릴레이의 mTLS/JWT/정책/connector 경로를 매번 통과한다.
+export function getSdpHostResource(snapshot,appId,{signal}){
+  const entry=getSnapshot(snapshot);sdpHostSignal(signal);
+  const target=entry.state.resources.find(item=>item.appId===appId);
+  if(!target)throw sdpHostError('RESOURCE_NOT_CONFIGURED');
+  verifySdpHostCredentials(snapshot);
+  return new Promise((resolvePromise,reject)=>{
+    let req,res,timer,settled=false;
+    const finish=(error,value)=>{
+      if(settled)return;settled=true;clearTimeout(timer);signal.removeEventListener('abort',abort);
+      if(error){res?.destroy();req?.destroy();reject(sdpHostError(error));}else resolvePromise(value);
+    };
+    const abort=()=>finish('REQUEST_CANCELLED');
+    if(signal.aborted){abort();return;}
+    signal.addEventListener('abort',abort,{once:true});timer=setTimeout(()=>finish('ENGINE_TIMEOUT'),7000);
+    try{
+      const {profile,ca,cert,key}=entry.state;
+      req=httpsRequest({hostname:profile.host,port:profile.port,servername:profile.servername,
+        path:'/s/'+target.service+target.path,method:'GET',agent:false,rejectUnauthorized:true,ca,cert,key,maxHeaderSize:8192,
+        headers:{accept:'application/json, text/plain',authorization:'Bearer '+entry.token}},incoming=>{
+        res=incoming;if(settled){res.destroy();return;}
+        res.on('error',()=>finish('ENGINE_NOT_CONNECTED'));res.once('aborted',()=>finish('ENGINE_NOT_CONNECTED'));
+        const status=res.statusCode,headers=Object.create(null);
+        for(let i=0;i<res.rawHeaders.length;i+=2){const name=res.rawHeaders[i].toLowerCase();
+          if(['content-type','content-length','content-encoding','x-sdp-request-id'].includes(name)){
+            if(Object.hasOwn(headers,name)){finish('ENGINE_RESULT_UNVERIFIED');return;}headers[name]=res.rawHeaders[i+1];
+          }
+        }
+        const requestId=headers['x-sdp-request-id'];
+        if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(requestId??'')){
+          finish('ENGINE_RESULT_UNVERIFIED');return;
+        }
+        if(![200,403,428].includes(status)){finish('ENGINE_NOT_CONNECTED');return;}
+        const contentType=/^(application\/json|text\/plain)(?:\s*;\s*charset=utf-8)?$/i.exec(headers['content-type']??'');
+        if(!contentType||headers['content-encoding']!==undefined&&headers['content-encoding']!=='identity'
+          ||headers['content-length']!==undefined&&(!/^\d+$/.test(headers['content-length'])||Number(headers['content-length'])>MAX_RESPONSE)){
+          finish('ENGINE_RESULT_UNVERIFIED');return;
+        }
+        const chunks=[];let size=0;
+        res.on('data',chunk=>{if(settled)return;size+=chunk.length;if(size>MAX_RESPONSE){finish('ENGINE_RESULT_UNVERIFIED');return;}chunks.push(chunk);});
+        res.once('end',()=>{
+          if(settled)return;
+          try{
+            if(!res.complete||headers['content-length']!==undefined&&Number(headers['content-length'])!==size)throw 0;
+            verifySdpHostCredentials(snapshot);
+            const body=status===200?new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)):null;
+            finish(null,Object.freeze({status,requestId,contentType:contentType[1].toLowerCase(),body}));
+          }catch{finish('ENGINE_RESULT_UNVERIFIED');}
+        });
+        res.once('close',()=>{if(!settled)finish('ENGINE_NOT_CONNECTED');});
+      });
+      req.on('error',()=>finish(signal.aborted?'REQUEST_CANCELLED':'ENGINE_NOT_CONNECTED'));
+      if(signal.aborted){abort();return;}req.end();
+    }catch{finish('ENGINE_NOT_CONNECTED');}
+  });
+}
 export function postSdpHostAdmission(snapshot,kind,body,call){
   const entry=getSnapshot(snapshot),{signal}=sdpHostRecord(call,['signal']);sdpHostSignal(signal);
   const keys=kind==='context'?['appId','audience','projectId']:['apps','events','devices','sessions'].includes(kind)?['appId','audience','projectId','sessionId']:kind==='decision'?['appId','audience','projectId','sessionId','targetAppId','clientRequestId']:kind==='ai-binding'?['appId','audience','projectId','sessionId','requestNonce']

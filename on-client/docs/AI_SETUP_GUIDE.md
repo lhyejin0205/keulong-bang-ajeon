@@ -20,7 +20,7 @@
 
 | 화면의 상태 코드 | 학생이 할 일 |
 | --- | --- |
-| `ALEKOV_CONNECT_NOT_MOUNTED`, `ALEKOV_CONNECT_UNAVAILABLE` | 이 버전에는 연결 경로가 아직 없습니다. 기다립니다. 판정·기록은 그대로 씁니다. |
+| `ALEKOV_CONNECT_NOT_MOUNTED`, `ALEKOV_CONNECT_UNAVAILABLE` | 계정 연결 준비 없이 켜져 AI 연결 기능이 꺼진 상태입니다. 받을 설정 파일은 없습니다. 예전 시작 틀이면 기존 작업을 보존하는 업데이트 도구로 최신판으로 바꾸고, 실행 도구로 다시 켭니다. 판정·기록은 그대로 씁니다. |
 | `ALEKOV_CONNECT_NETWORK` | 앱 실행 창이 켜져 있는지 확인한 뒤 다시 누릅니다. |
 | `ALEKOV_CONNECT_CLIENT_TIMEOUT`, `ALEKOV_CONNECT_DEADLINE` | 「상태 다시 확인」을 한 번 누릅니다. |
 | `ALEKOV_CONNECT_EXPIRED`, `ALEKOV_CONNECT_NOT_FOUND` | 새로 시작합니다. |
@@ -43,21 +43,19 @@
 - `npm start`는 `127.0.0.1:5189`이며 기본은 미연결입니다. `npm run demo`는 예제일 뿐 실제 연결이 아닙니다.
 - 시작 틀 `package.json`의 스크립트는 `start`·`demo`·`test` 세 가지입니다. `student/extension.mjs` 문법만 따로 보려면 `node --check student/extension.mjs`를 씁니다.
 
-## 담당자가 native 호스트 설정을 안내한 경우
+## 계정 연결 설정은 따로 받지 않습니다
 
-담당자가 본인 작업 폴더에 맞는 설정을 준비하고 확인한 경우에만, 앱 폴더에서 아래 명령의 경로를 안내받은 **설정 파일의 실제 절대 경로**로 바꿔 실행합니다. 아래 경로는 예시입니다. 학생이 설정의 여섯 필드를 임의로 채우거나 registry·Vault를 직접 만드는 절차가 아닙니다.
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1 -NativeHostConfig "C:\AlekovPrivate\native.json"
-```
-
-SDP 개인 설정도 별도로 안내받았다면 두 옵션을 함께 지정합니다. 두 설정은 용도가 다르며 서로 대신 쓸 수 없습니다.
+학생에게 native 호스트 설정 파일이나 SDP 설정 파일을 따로 보내지 않습니다. 기본 명령으로 실행 도구를 켜면 이 PC와 이 프로젝트에 맞는 계정 연결 설정을 실행 도구가 자동으로 준비하고, 창에 「계정 연결 준비가 끝났습니다」를 표시합니다.
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1 -NativeHostConfig "C:\AlekovPrivate\native.json" -SdpHostConfig "C:\AlekovPrivate\sdp-host.json"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\start-alekov.ps1
 ```
 
-실행 도구는 각각 `--native-host-config`, `--sdp-host-config` 옵션으로 로컬 서버에 경로를 전달합니다. 설정 내용과 비밀은 화면·채팅·도움정보·Git·제출물에 넣지 않습니다. 준비 절차와 보관 경계는 담당자가 [NATIVE_HOST_CONNECTION.md](NATIVE_HOST_CONNECTION.md)와 [SDP_HOST_CONNECTION.md](SDP_HOST_CONNECTION.md)를 확인합니다. 기존 학생 파일을 초기화하거나 실패 후 남은 파일을 임의로 삭제하지 않습니다.
+이 문구가 나오지 않고 화면에 `NATIVE_HOST_DISABLED` 가 보이면 예전 시작 틀(0.2.11)입니다. 기존 작업을 보존하는 업데이트 도구로 최신판으로 바꾼 뒤 다시 켭니다. 설정 파일을 직접 만들거나 다른 사람의 파일을 복사하지 않습니다.
+
+SDP 설정이 없으면 보호 현황(로그인 정보·업무 앱·보안 기록·기기·세션)이 「연결 없음」으로 보입니다. 수업에서는 이 상태가 정상이며, 계정 연결·AI 연결과는 관계없습니다.
+
+`-NativeHostConfig`·`-SdpHostConfig` 옵션은 담당자가 점검할 때만 씁니다. 실행 도구는 각각 `--native-host-config`, `--sdp-host-config` 옵션으로 로컬 서버에 경로를 전달합니다. 설정 내용과 비밀은 화면·채팅·도움정보·Git·제출물에 넣지 않습니다. 준비 절차와 보관 경계는 담당자가 [NATIVE_HOST_CONNECTION.md](NATIVE_HOST_CONNECTION.md)와 [SDP_HOST_CONNECTION.md](SDP_HOST_CONNECTION.md)를 확인합니다. 기존 학생 파일을 초기화하거나 실패 후 남은 파일을 임의로 삭제하지 않습니다.
 
 두 옵션을 함께 지정해도 SDP 계정·프로젝트와 ALEPH 계정·앱 프로젝트가 자동으로 같은 대상이 되는 것은 아닙니다. 서버가 켜졌다는 메시지는 로그인·앱 승인·모델 조회의 성공을 대신하지 않습니다. 연결 후에는 Workbench를 계속 켜 둘 필요가 없습니다.
 
